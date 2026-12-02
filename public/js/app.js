@@ -391,6 +391,10 @@ const CARDIO_A_GRUPOS = {
   lap_swimming: ["espalda", "hombros", "piernas"],
   hiit: ["piernas", "core", "pecho"],
   yoga: ["core"],
+  // Partidos/entrenos de futsal (manuales o generados automáticamente al
+  // guardar un partido): sprints, cambios de dirección y aceleraciones son
+  // carga casi exclusivamente de piernas/glúteos.
+  futsal: ["piernas", "gluteos"],
 };
 
 const GRUPO_LABELS = {
@@ -487,12 +491,18 @@ const GRUPO_MUSCULOS_BACK = {
   ],
 };
 
-/** Convierte "días desde el entreno" en la intensidad 0-10 que espera
- *  body-muscles (0 = gris/sin carga ... 10 = rojo intenso). */
-function intensidadPorDias(dias) {
-  if (dias <= 1) return 10; // hoy / ayer
-  if (dias === 2) return 6;
-  return 3; // 3 días (DIAS_DECAIMIENTO_CARGA ya filtra lo que pasa de ahí)
+/** Convierte "días desde el entreno" (+ opcionalmente el RPE anotado) en la
+ *  intensidad 0-10 que espera body-muscles (0 = gris/sin carga ... 10 =
+ *  rojo intenso). Sin RPE se mantiene la curva original, solo por
+ *  recencia. Con RPE, se pondera sobre esa misma curva: un partido/entreno
+ *  muy duro (RPE 9-10) se queda más "rojo" más días que uno suave (RPE
+ *  3-4), en vez de que todo lo de "hoy/ayer" se pinte igual de intenso. 7
+ *  se toma como referencia de "partido/entreno duro típico".
+ */
+function intensidadPorDias(dias, rpe) {
+  const base = dias <= 1 ? 10 : dias === 2 ? 6 : 3; // 3 días (DIAS_DECAIMIENTO_CARGA ya filtra lo que pasa de ahí)
+  if (rpe == null) return base;
+  return clamp(Math.round(base * (rpe / 7)), 0, 10);
 }
 
 function diasDesde(fechaStr) {
@@ -508,9 +518,13 @@ function textoDias(dias) {
   return `hace ${dias} días`;
 }
 
-function colorPorDias(dias) {
-  if (dias <= 1) return "carga-alta";
-  if (dias === 2) return "carga-media";
+/** Color del punto de la leyenda según la intensidad 0-10 ya calculada
+ *  (recencia + RPE si lo hay) — rojo/naranja/amarillo real, en vez del
+ *  antiguo criterio de solo "cuántos días hace" (que además nunca pintaba
+ *  amarillo: lo de 3 días se subía siempre a naranja). */
+function colorPorSeveridad(intensidad) {
+  if (intensidad >= 7) return "carga-alta";
+  if (intensidad >= 4) return "carga-media";
   return "carga-baja";
 }
 
@@ -518,16 +532,19 @@ function renderCargaMuscular(actividades) {
   const empty = document.getElementById("muscular-empty");
   const leyenda = document.getElementById("muscular-leyenda");
 
-  // Por cada grupo muscular, nos quedamos con la actividad MÁS RECIENTE que
-  // lo trabajó (si hay varias, la de menos días manda).
+  // Por cada grupo muscular, nos quedamos con la actividad de MAYOR
+  // SEVERIDAD (recencia + RPE si lo hay) que lo trabajó — ya no es
+  // simplemente "la más reciente", porque un partido duro de hace 2 días
+  // (RPE alto) puede pesar más que un entreno suave de ayer.
   const cargaPorGrupo = {};
   for (const act of actividades) {
     if (!act.fecha) continue;
     const dias = diasDesde(act.fecha);
     if (dias > DIAS_DECAIMIENTO_CARGA || dias < 0) continue;
+    const severidad = intensidadPorDias(dias, act.rpe);
     for (const g of gruposDeActividad(act)) {
-      if (!cargaPorGrupo[g] || dias < cargaPorGrupo[g].dias) {
-        cargaPorGrupo[g] = { dias, act };
+      if (!cargaPorGrupo[g] || severidad > cargaPorGrupo[g].severidad) {
+        cargaPorGrupo[g] = { dias, severidad, act };
       }
     }
   }
@@ -539,12 +556,11 @@ function renderCargaMuscular(actividades) {
   const frontState = {};
   const backState = {};
   for (const g of grupos) {
-    const { dias } = cargaPorGrupo[g];
-    const intensity = intensidadPorDias(dias);
+    const { severidad } = cargaPorGrupo[g];
     const idsFront = g === "cuerpo_completo" ? Object.values(GRUPO_MUSCULOS_FRONT).flat() : GRUPO_MUSCULOS_FRONT[g] || [];
     const idsBack = g === "cuerpo_completo" ? Object.values(GRUPO_MUSCULOS_BACK).flat() : GRUPO_MUSCULOS_BACK[g] || [];
-    idsFront.forEach((id) => { frontState[id] = { intensity, selected: false }; });
-    idsBack.forEach((id) => { backState[id] = { intensity, selected: false }; });
+    idsFront.forEach((id) => { frontState[id] = { intensity: severidad, selected: false }; });
+    idsBack.forEach((id) => { backState[id] = { intensity: severidad, selected: false }; });
   }
   if (bodyChartFront) bodyChartFront.update({ bodyState: frontState });
   if (bodyChartBack) bodyChartBack.update({ bodyState: backState });
@@ -553,11 +569,12 @@ function renderCargaMuscular(actividades) {
   leyenda.innerHTML = "";
   empty.style.display = grupos.length ? "none" : "block";
   for (const g of grupos) {
-    const { dias, act } = cargaPorGrupo[g];
-    const color = colorPorDias(dias) === "carga-baja" ? "carga-media" : colorPorDias(dias);
+    const { dias, severidad, act } = cargaPorGrupo[g];
+    const color = colorPorSeveridad(severidad);
     const item = document.createElement("span");
     item.className = "muscular-leyenda-item";
-    item.innerHTML = `<span class="dot ${color}"></span> <strong>${GRUPO_LABELS[g] || g}</strong> · ${textoDias(dias)} (${actTipoLabel(act)})`;
+    const rpeTxt = act.rpe != null ? ` · RPE ${act.rpe}/10` : "";
+    item.innerHTML = `<span class="dot ${color}"></span> <strong>${GRUPO_LABELS[g] || g}</strong> · ${textoDias(dias)}${rpeTxt} (${actTipoLabel(act)})`;
     leyenda.appendChild(item);
   }
 }
@@ -590,11 +607,13 @@ function renderUltimoEntreno(actividades) {
 // En vez de leer el "training readiness" que calcula cada marca con una
 // fórmula que no controlamos (y que dejó de traerse — ver extract_garmin.py),
 // lo calculamos aquí a partir de datos crudos que cualquier fuente (Garmin
-// hoy, otro dispositivo mañana) puede rellenar igual: sueño, batería al
-// despertar, FC en reposo, y la carga de los entrenos recientes medida con
-// ACWR (Acute:Chronic Workload Ratio — la métrica de carga/lesión más usada
-// en deporte de equipo). Nada de caja negra: siempre se explican los
-// factores que pesan en el resultado.
+// hoy, otro dispositivo mañana) puede rellenar igual: sueño, calorías
+// quemadas (activas + pasivas, en vez de la batería corporal de Garmin —
+// decisión explícita para no depender de su sensor/algoritmo propio), FC
+// en reposo, carga de entreno medida con ACWR (Acute:Chronic Workload
+// Ratio — la métrica de carga/lesión más usada en deporte de equipo), y la
+// carga muscular reciente de piernas por futsal. Nada de caja negra:
+// siempre se explican los factores que pesan en el resultado.
 const RIESGO_MIN_DIAS_BASELINE = 5; // mínimo de días con dato para fiarse de "tu media"
 const RIESGO_VENTANA_BASELINE = 14; // días previos a hoy para calcular esa media
 const RIESGO_VENTANA_AGUDA = 7; // días para la carga "reciente"
@@ -649,6 +668,23 @@ function cargaActividad(act, fcReposoDelDia, fcMax) {
  *  hay snapshots pero ningún componente es calculable todavía (poco
  *  histórico); si no, { score, nivel, nivelTexto, componentes,
  *  factoresNegativos }. */
+/** Actividad de futsal (manual o generada automáticamente al guardar un
+ *  partido) más severa dentro de la ventana de decaimiento de carga, misma
+ *  curva recencia+RPE que usa el diagrama muscular — se reutiliza aquí para
+ *  que el riesgo de lesión y el dibujo de piernas cuenten la misma
+ *  historia. */
+function severidadFutsalReciente(actividades) {
+  let mejor = null;
+  for (const act of actividades) {
+    if (!act.fecha || claveTipo(act) !== "futsal") continue;
+    const dias = diasDesde(act.fecha);
+    if (dias > DIAS_DECAIMIENTO_CARGA || dias < 0) continue;
+    const severidad = intensidadPorDias(dias, act.rpe);
+    if (!mejor || severidad > mejor.severidad) mejor = { dias, severidad, act };
+  }
+  return mejor;
+}
+
 function calcularRiesgo(snapshots, actividades) {
   if (!snapshots.length) return null;
 
@@ -656,17 +692,29 @@ function calcularRiesgo(snapshots, actividades) {
   const historicoPrevio = snapshots.slice(0, -1).slice(-RIESGO_VENTANA_BASELINE);
 
   // ---- Recuperación: hoy vs. tu media de los últimos 14 días ----
+  // Todos los componentes de aquí abajo viven en un rango SIMÉTRICO
+  // [-1, 1] (antes era [-2, 1]: un mal dato pesaba el doble que uno bueno,
+  // lo que inflaba el nivel de riesgo de forma sistemática incluso en días
+  // normales). Con rango simétrico y promediando en vez de sumando, el
+  // score solo se va a los extremos cuando varios factores coinciden de
+  // verdad, no por el sesgo de la fórmula.
   const mediaSueno = mediaMovil(historicoPrevio.map((s) => s.sueno_horas));
   const compSueno =
-    mediaSueno != null && hoy.sueno_horas != null ? clamp((hoy.sueno_horas - mediaSueno) / 1.0, -2, 1) : null;
+    mediaSueno != null && hoy.sueno_horas != null ? clamp((hoy.sueno_horas - mediaSueno) / 1.5, -1, 1) : null;
 
-  const mediaBateria = mediaMovil(historicoPrevio.map((s) => s.bateria_corporal_inicio ?? s.bateria_corporal));
-  const bateriaHoy = hoy.bateria_corporal_inicio ?? hoy.bateria_corporal;
-  const compBateria =
-    mediaBateria != null && bateriaHoy != null ? clamp((bateriaHoy - mediaBateria) / 15, -2, 1) : null;
+  // Sustituye a la batería corporal de Garmin (decisión explícita: no
+  // depender de su sensor/algoritmo). Un día con más kcal quemadas de lo
+  // habitual (activas + pasivas) que tu media reciente es una señal de más
+  // desgaste acumulado / menos margen de recuperación; menos de lo
+  // habitual apunta a lo contrario.
+  const mediaKcal = mediaMovil(historicoPrevio.map((s) => s.kcal_totales));
+  const compKcal =
+    mediaKcal != null && mediaKcal > 0 && hoy.kcal_totales != null
+      ? clamp(-(hoy.kcal_totales - mediaKcal) / (mediaKcal * 0.5), -1, 1)
+      : null;
 
   const mediaFc = mediaMovil(historicoPrevio.map((s) => s.fc_reposo));
-  const compFc = mediaFc != null && hoy.fc_reposo != null ? clamp(-(hoy.fc_reposo - mediaFc) / 4, -2, 1) : null;
+  const compFc = mediaFc != null && hoy.fc_reposo != null ? clamp(-(hoy.fc_reposo - mediaFc) / 4, -1, 1) : null;
 
   // ---- Carga de entreno: ACWR (carga de los últimos 7 días / media semanal de los últimos 28) ----
   const fcMax = fcMaxEstimada(actividades);
@@ -695,11 +743,15 @@ function calcularRiesgo(snapshots, actividades) {
     const cargaCronicaSemanal = cargaCronica / (RIESGO_VENTANA_CRONICA / 7);
     acwr = cargaCronicaSemanal > 0 ? cargaAguda / cargaCronicaSemanal : null;
     if (acwr != null) {
-      if (acwr > 1.3) compAcwr = clamp(-(acwr - 1.3) / 0.3, -2, 0);
-      else if (acwr < 0.8) compAcwr = clamp((-(0.8 - acwr) / 0.8) * 0.5, -1, 0);
-      else compAcwr = 0.3; // zona recomendada 0.8-1.3
+      if (acwr > 1.3) compAcwr = clamp(-(acwr - 1.3) / 0.3, -1, 0);
+      else if (acwr < 0.8) compAcwr = clamp((-(0.8 - acwr) / 0.8) * 0.6, -1, 0);
+      else compAcwr = 1; // zona recomendada 0.8-1.3: señal claramente favorable, no un empate a 0
     }
   }
+
+  // ---- Carga muscular de piernas por futsal (partido o entreno reciente) ----
+  const futsalReciente = severidadFutsalReciente(actividades);
+  const compMuscularFutsal = futsalReciente ? clamp(-(futsalReciente.severidad / 10), -1, 0) : null;
 
   const componentes = [
     {
@@ -711,11 +763,11 @@ function calcularRiesgo(snapshots, actividades) {
           : null,
     },
     {
-      nombre: "batería al despertar",
-      valor: compBateria,
+      nombre: "calorías (activas + pasivas)",
+      valor: compKcal,
       detalle:
-        mediaBateria != null && bateriaHoy != null
-          ? `${Math.round(bateriaHoy)}% · media ${Math.round(mediaBateria)}%`
+        mediaKcal != null && hoy.kcal_totales != null
+          ? `${Math.round(hoy.kcal_totales)} kcal · media ${Math.round(mediaKcal)} kcal`
           : null,
     },
     {
@@ -731,12 +783,22 @@ function calcularRiesgo(snapshots, actividades) {
       valor: compAcwr,
       detalle: acwr != null ? `ACWR ${acwr.toFixed(2)} · rango 0.8-1.3` : null,
     },
+    {
+      nombre: "carga muscular de piernas (futsal)",
+      valor: compMuscularFutsal,
+      detalle: futsalReciente ? `intensidad estimada ${futsalReciente.severidad}/10 · ${textoDias(futsalReciente.dias)}` : null,
+    },
   ].filter((c) => c.valor != null);
 
   if (!componentes.length) return { suficiente: false };
 
-  const suma = componentes.reduce((s, c) => s + c.valor, 0);
-  const score = clamp(Math.round(50 + 12.5 * suma), 0, 100);
+  // Promedio, no suma: así el score no depende de cuántos componentes haya
+  // disponibles ese día (4 o 5 según si hay un partido/entreno de futsal
+  // reciente) — antes, con más componentes sumados, un mismo nivel de "mal
+  // día" podía arrastrar el score más abajo solo por tener más factores
+  // calculables, no por ser objetivamente peor.
+  const promedio = componentes.reduce((s, c) => s + c.valor, 0) / componentes.length;
+  const score = clamp(Math.round(50 + 45 * promedio), 0, 100);
   const nivel =
     score < 30 ? "muy-alto" : score < 40 ? "alto" : score < 60 ? "neutro" : score < 70 ? "bajo" : "muy-bajo";
   const nivelTexto = {
@@ -755,7 +817,7 @@ function calcularRiesgo(snapshots, actividades) {
 const CLASES_NIVEL_RIESGO = ["riesgo-muy-alto", "riesgo-alto", "riesgo-neutro", "riesgo-bajo", "riesgo-muy-bajo"];
 
 const TEXTO_INFO_RIESGO =
-  "Cálculo propio a partir de tu sueño, batería, FC en reposo y carga de entreno (con RPE si lo anotas en cada actividad) — no es lo que calcula Garmin, así que puede no coincidir con su app. Con poco histórico, tómalo con cautela.";
+  "Cálculo propio a partir de tu sueño, calorías quemadas, FC en reposo, carga de entreno (con RPE si lo anotas) y carga muscular reciente de piernas por futsal — no usa la batería corporal de Garmin ni es lo que calcula su app. Con poco histórico, tómalo con cautela.";
 
 /** Pinta la caja detallada de "riesgo de lesión y descanso" en Bienestar
  *  (score + qué factores pesan + el detalle de cada uno). */
@@ -1147,7 +1209,7 @@ function crearActivityItem(act) {
   item.innerHTML = `
     <div class="activity-summary">
       <div class="activity-summary-main">
-        <span class="activity-tipo">${actTipoLabel(act)}${act.manual ? '<span class="activity-manual-badge">manual</span>' : ""}</span>
+        <span class="activity-tipo">${actTipoLabel(act)}${act.origen_partido ? '<span class="activity-manual-badge">partido</span>' : act.manual ? '<span class="activity-manual-badge">manual</span>' : ""}</span>
         <span class="activity-fecha">${act.fecha ?? "—"}</span>
       </div>
       <div class="activity-summary-right">
@@ -2018,6 +2080,9 @@ document.getElementById("partidos-nuevo-btn").addEventListener("click", () => {
     alert('Elige primero una temporada concreta (no "Todas") para añadir un partido.');
     return;
   }
+  const form = document.getElementById("form-partido");
+  if (!form.fecha.value) form.fecha.value = fechaLocalHoy();
+  construirSelectorRpe("partido-rpe");
   modalPartido.showModal();
 });
 
@@ -2075,6 +2140,7 @@ document.getElementById("form-partido").addEventListener("submit", async (e) => 
   });
 
   const partido = {
+    fecha: form.fecha.value,
     competicion: form.competicion.value,
     jornada: form.jornada.value ? parseInt(form.jornada.value, 10) : null,
     vuelta: null,
@@ -2083,6 +2149,7 @@ document.getElementById("form-partido").addEventListener("submit", async (e) => 
     minutos_jugados: parseInt(form.minutos_jugados.value, 10),
     goles_encajados: parseInt(form.goles_encajados.value, 10),
     goles_detalle: golesDetalle,
+    rpe: rpeSeleccionado("partido-rpe"),
   };
 
   const res = await conAuth(() =>
@@ -2116,8 +2183,11 @@ function fechaLocalHoy() {
   return fechaLocalISO(new Date());
 }
 
-function construirRpeSelectorManual() {
-  const cont = document.getElementById("entreno-manual-rpe");
+/** Selector de RPE (1-10) reutilizable: entreno manual y, ahora, partido
+ *  (para que la intensidad del partido alimente la carga muscular de
+ *  piernas y el riesgo de lesión de la misma forma que cualquier entreno). */
+function construirSelectorRpe(contId) {
+  const cont = document.getElementById(contId);
   cont.innerHTML = Array.from({ length: 10 }, (_, i) => i + 1)
     .map((n) => `<button type="button" class="rpe-btn" data-rpe="${n}">${n}</button>`)
     .join("");
@@ -2130,11 +2200,16 @@ function construirRpeSelectorManual() {
   });
 }
 
+function rpeSeleccionado(contId) {
+  const btn = document.querySelector(`#${contId} .rpe-btn.selected`);
+  return btn ? parseInt(btn.dataset.rpe, 10) : null;
+}
+
 document.getElementById("entreno-manual-nuevo-btn").addEventListener("click", () => {
   const form = document.getElementById("form-entreno-manual");
   form.reset();
   form.fecha.value = fechaLocalHoy();
-  construirRpeSelectorManual();
+  construirSelectorRpe("entreno-manual-rpe");
   document.getElementById("entreno-manual-error").textContent = "";
   modalEntrenoManual.showModal();
 });

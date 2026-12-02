@@ -380,10 +380,15 @@
           <option value="playoff">Playoff</option>
         </select>
       </label>
+      <label>Fecha <input type="date" name="fecha" required /></label>
       <label>Jornada (opcional) <input type="number" name="jornada" /></label>
       <label>Rival <input type="text" name="rival" required /></label>
       <label>Minutos jugados <input type="number" name="minutos_jugados" required /></label>
       <label>Goles encajados <input type="number" name="goles_encajados" min="0" value="0" required /></label>
+      <label>Intensidad del partido (RPE, opcional)
+        <span class="info-wrap"><button type="button" class="info-btn" aria-label="Más información">i</button><span class="info-popover">Esfuerzo percibido (1-10). Si lo anotas, este partido cuenta en Entrenos con esa intensidad para el riesgo de lesión y la carga muscular de piernas; si no, se usa una intensidad media por defecto.</span></span>
+        <div class="rpe-selector" id="partido-rpe"></div>
+      </label>
       <div id="goles-detalle-container"></div>
       <button type="button" id="add-gol-btn">+ Añadir detalle de gol</button>
       <div class="modal-actions">
