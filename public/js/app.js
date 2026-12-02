@@ -900,6 +900,18 @@ async function loadWellness() {
   // se dibuja como una barra "flotante" entre el valor de inicio y el de
   // final del día, para que se vea cómo ha variado. Verde si terminó más
   // alta que empezó, naranja si terminó más baja (lo habitual).
+  //
+  // "Hoy" es un caso especial: el día todavía no ha terminado, así que
+  // "bateria_corporal" no es el valor "al acostarte" sino solo la última
+  // lectura que haya llegado del último sync. Si por la mañana, en reposo,
+  // la batería corporal sube un poco respecto al valor justo al despertar
+  // (pasa, sobre todo si el despertar fue con poco descanso y luego hay un
+  // rato tranquilo), la barra de hoy saldría en verde como si fuera un día
+  // "positivo" ya cerrado — cuando en realidad solo es una lectura a medio
+  // día que probablemente baje más según se acumule actividad. Por eso hoy
+  // se pinta siempre en el azul neutro de "sin veredicto todavía", nunca en
+  // verde/naranja, y el tooltip lo deja explícito.
+  const hoyStr = fechaLocalHoy();
   const batteryRango = snapshots.map((s) => {
     const inicio = s.bateria_corporal_inicio ?? s.bateria_corporal ?? null;
     const fin = s.bateria_corporal ?? s.bateria_corporal_inicio ?? null;
@@ -910,6 +922,7 @@ async function loadWellness() {
     const inicio = s.bateria_corporal_inicio;
     const fin = s.bateria_corporal;
     if (inicio == null || fin == null) return "#4FA3FF";
+    if (s.fecha === hoyStr) return "#4FA3FF";
     return fin >= inicio ? "#00E676" : "#FF9100";
   });
 
@@ -930,12 +943,16 @@ async function loadWellness() {
               const val = ctx.raw;
               if (!Array.isArray(val)) return "Sin datos";
               const [ini, fin] = val;
-              const ventana = snapshots[ctx.dataIndex] && snapshots[ctx.dataIndex].bateria_corporal_ventana;
+              const snap = snapshots[ctx.dataIndex];
+              const ventana = snap && snap.bateria_corporal_ventana;
               const horaDespertar = ventana && ventana.despertar;
               const horaAcostarse = ventana && ventana.acostarse;
+              const esHoy = snap && snap.fecha === hoyStr;
               return [
                 `Al despertar${horaDespertar ? " (" + horaDespertar + ")" : ""}: ${Math.round(ini)}%`,
-                `Al acostarte${horaAcostarse ? " (" + horaAcostarse + ")" : " (o última lectura)"}: ${Math.round(fin)}%`,
+                esHoy
+                  ? `Ahora mismo (día en curso, aún puede bajar): ${Math.round(fin)}%`
+                  : `Al acostarte${horaAcostarse ? " (" + horaAcostarse + ")" : " (o última lectura)"}: ${Math.round(fin)}%`,
               ];
             },
           },
