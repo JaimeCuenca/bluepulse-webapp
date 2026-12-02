@@ -668,23 +668,6 @@ function cargaActividad(act, fcReposoDelDia, fcMax) {
  *  hay snapshots pero ningún componente es calculable todavía (poco
  *  histórico); si no, { score, nivel, nivelTexto, componentes,
  *  factoresNegativos }. */
-/** Actividad de futsal (manual o generada automáticamente al guardar un
- *  partido) más severa dentro de la ventana de decaimiento de carga, misma
- *  curva recencia+RPE que usa el diagrama muscular — se reutiliza aquí para
- *  que el riesgo de lesión y el dibujo de piernas cuenten la misma
- *  historia. */
-function severidadFutsalReciente(actividades) {
-  let mejor = null;
-  for (const act of actividades) {
-    if (!act.fecha || claveTipo(act) !== "futsal") continue;
-    const dias = diasDesde(act.fecha);
-    if (dias > DIAS_DECAIMIENTO_CARGA || dias < 0) continue;
-    const severidad = intensidadPorDias(dias, act.rpe);
-    if (!mejor || severidad > mejor.severidad) mejor = { dias, severidad, act };
-  }
-  return mejor;
-}
-
 function calcularRiesgo(snapshots, actividades) {
   if (!snapshots.length) return null;
 
@@ -749,10 +732,6 @@ function calcularRiesgo(snapshots, actividades) {
     }
   }
 
-  // ---- Carga muscular de piernas por futsal (partido o entreno reciente) ----
-  const futsalReciente = severidadFutsalReciente(actividades);
-  const compMuscularFutsal = futsalReciente ? clamp(-(futsalReciente.severidad / 10), -1, 0) : null;
-
   const componentes = [
     {
       nombre: "sueño",
@@ -779,14 +758,16 @@ function calcularRiesgo(snapshots, actividades) {
           : null,
     },
     {
+      // El partido/entreno de futsal ya entra aquí (duración × RPE, vía
+      // cargaActividad más abajo) igual que cualquier otra actividad — no
+      // hay un componente aparte de "carga muscular" sumándose también al
+      // riesgo, para no contar dos veces el mismo partido. La carga
+      // muscular de piernas (rojo/naranja/amarillo) se queda como lo que
+      // es: una vista aparte en el diagrama corporal, informativa, sin
+      // peso propio en este score.
       nombre: "carga de entreno",
       valor: compAcwr,
       detalle: acwr != null ? `ACWR ${acwr.toFixed(2)} · rango 0.8-1.3` : null,
-    },
-    {
-      nombre: "carga muscular de piernas (futsal)",
-      valor: compMuscularFutsal,
-      detalle: futsalReciente ? `intensidad estimada ${futsalReciente.severidad}/10 · ${textoDias(futsalReciente.dias)}` : null,
     },
   ].filter((c) => c.valor != null);
 
@@ -817,7 +798,7 @@ function calcularRiesgo(snapshots, actividades) {
 const CLASES_NIVEL_RIESGO = ["riesgo-muy-alto", "riesgo-alto", "riesgo-neutro", "riesgo-bajo", "riesgo-muy-bajo"];
 
 const TEXTO_INFO_RIESGO =
-  "Cálculo propio a partir de tu sueño, calorías quemadas, FC en reposo, carga de entreno (con RPE si lo anotas) y carga muscular reciente de piernas por futsal — no usa la batería corporal de Garmin ni es lo que calcula su app. Con poco histórico, tómalo con cautela.";
+  "Cálculo propio a partir de tu sueño, calorías quemadas, FC en reposo y carga de entreno —incluye partidos de futsal, con RPE si lo anotas— medida con ACWR. No usa la batería corporal de Garmin ni es lo que calcula su app. Con poco histórico, tómalo con cautela.";
 
 /** Pinta la caja detallada de "riesgo de lesión y descanso" en Bienestar
  *  (score + qué factores pesan + el detalle de cada uno). */
