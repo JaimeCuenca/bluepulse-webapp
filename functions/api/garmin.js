@@ -1,6 +1,14 @@
 import { listDir, readJson, writeJson, isAuthed } from "../_lib/github.js";
 
-// GET /api/garmin?tipo=running|fuerza|todos&limit=20&desde=YYYY-MM-DD
+// Cloudflare (plan gratuito) corta cada petición a 50 llamadas externas, y
+// aquí cada actividad es una llamada a GitHub (más la del listado). Al pasar
+// de 49 actividades la función entera fallaba, así que se leen como mucho
+// estas por petición y el resto se pide con "antes".
+const MAX_LECTURAS = 40;
+
+// GET /api/garmin?tipo=running|fuerza|todos&limit=20&desde=YYYY-MM-DD&antes=<archivo>
+// Si quedan actividades por leer, la respuesta trae "siguiente": hay que
+// repetir la petición con antes=<siguiente> para obtener la página siguiente.
 // "desde" es opcional (rango de fechas, p.ej. "esta semana" desde la webapp).
 // Al ir de más a menos reciente, en cuanto un archivo es anterior a "desde"
 // se corta el bucle: evita leer+decodificar del repo actividades que de
@@ -12,15 +20,26 @@ export async function onRequestGet({ request, env }) {
   const limit = Math.min(parseInt(url.searchParams.get("limit") || "20", 10), 200);
   const desde = url.searchParams.get("desde"); // "YYYY-MM-DD" o null
 
+  const antes = url.searchParams.get("antes"); // "siguiente" de la página anterior, o null
+
   const files = await listDir(env, "garmin/activities");
   const jsonFiles = files
-    .filter((f) => f.type === "file" && f.name.endsWith(".json"))
+    .filter((f) => f.type === "file" && f.name.endsWith(".json") && (!antes || f.name < antes))
     .sort((a, b) => (a.name < b.name ? 1 : -1));
 
   const activities = [];
+  let lecturas = 0;
+  let ultimoLeido = null;
+  let siguiente = null;
   for (const f of jsonFiles) {
     if (activities.length >= limit) break;
     if (desde && f.name < desde) break; // el nombre empieza por la fecha
+    if (lecturas >= MAX_LECTURAS) {
+      siguiente = ultimoLeido;
+      break;
+    }
+    lecturas++;
+    ultimoLeido = f.name;
     const entry = await readJson(env, f.path);
     if (!entry) continue;
     const act = entry.json;
@@ -29,7 +48,7 @@ export async function onRequestGet({ request, env }) {
     activities.push(act);
   }
 
-  return new Response(JSON.stringify({ ok: true, activities }), {
+  return new Response(JSON.stringify({ ok: true, activities, siguiente }), {
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 }
