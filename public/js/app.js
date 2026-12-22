@@ -114,6 +114,22 @@ async function apiGet(path) {
   return res.json();
 }
 
+/** Actividades de más a menos reciente, juntando todas las páginas de
+ *  /api/garmin (el servidor lee un máximo de actividades por petición). */
+async function fetchActividades({ desde = null, limit = 200 } = {}) {
+  const actividades = [];
+  let antes = null;
+  do {
+    const params = new URLSearchParams({ tipo: "todos", limit: String(limit - actividades.length) });
+    if (desde) params.set("desde", desde);
+    if (antes) params.set("antes", antes);
+    const data = await apiGet(`/api/garmin?${params}`);
+    actividades.push(...(data.activities || []));
+    antes = data.siguiente;
+  } while (antes && actividades.length < limit);
+  return actividades;
+}
+
 /** Fecha en formato YYYY-MM-DD según el calendario LOCAL del dispositivo,
  *  no UTC. `Date.toISOString()` convierte a UTC antes de formatear, así que
  *  para cualquiera con offset positivo (p.ej. Canarias en horario de
@@ -876,11 +892,9 @@ async function fetchHistoricoRiesgo(diasWellnessMin = DIAS_HISTORICO_RIESGO) {
 
   const desdeRiesgo = new Date();
   desdeRiesgo.setDate(desdeRiesgo.getDate() - DIAS_HISTORICO_RIESGO);
-  const garminRiesgo = await apiGet(
-    `/api/garmin?tipo=todos&limit=200&desde=${fechaLocalISO(desdeRiesgo)}`
-  ).catch(() => null);
+  const actividades = await fetchActividades({ desde: fechaLocalISO(desdeRiesgo) }).catch(() => []);
 
-  return { snapshotsTodos, actividades: (garminRiesgo && garminRiesgo.activities) || [], wellness };
+  return { snapshotsTodos, actividades, wellness };
 }
 
 async function loadWellness() {
@@ -1335,9 +1349,7 @@ function actualizarVisibilidadFechasPersonalizadas() {
 // reales que hay en ese rango.
 async function loadGarmin() {
   const { desde, hasta } = limitesRango();
-  const url = desde ? `/api/garmin?tipo=todos&limit=200&desde=${desde}` : `/api/garmin?tipo=todos&limit=200`;
-  const data = await apiGet(url);
-  let activities = data.activities || [];
+  let activities = await fetchActividades({ desde });
   if (hasta) activities = activities.filter((a) => a.fecha <= hasta);
   garminActividadesCache = activities;
   actualizarSelectorTipoGarmin();
@@ -1545,10 +1557,10 @@ async function cargarCalendarioEntrenos() {
   const desdeStr = fechaLocalISO(desde);
   let actividades = [];
   try {
-    const data = await apiGet(`/api/garmin?tipo=todos&limit=1000&desde=${desdeStr}`);
-    actividades = data.activities || [];
+    actividades = await fetchActividades({ desde: desdeStr, limit: 1000 });
   } catch (e) {
     console.error("No se pudo cargar el calendario de entrenos:", e);
+    mostrarToast("No se pudo cargar el calendario de entrenos.", { id: "calendario-error" });
   }
   renderCalendarioEntrenos(actividades, meses);
 }
